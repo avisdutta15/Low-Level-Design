@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>com.lld</groupId>
+        <artifactId>LLDProblems</artifactId>
+        <version>1.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>3-DeveloperToolsAndInfrastructure</artifactId>
+    <packaging>pom</packaging>
+    <name>Developer Tools And Infrastructure</name>
+
+    <modules>
+        <module>1-URLShortener</module>
+        <module>2-LoggingFramework</module>
+        <module>3-RateLimiter</module>
+        <module>4-InMemoryFileSystem</module>
+        <module>5-VersionControlSystem</module>
+        <module>6-TaskScheduler</module>
+    </modules>
+</project>
