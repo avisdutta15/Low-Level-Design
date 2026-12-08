@@ -1,0 +1,3 @@
+package com.lld.ridehailingservicev1.enums;
+
+public enum RideEvent { RIDE_REQUESTED, DRIVER_MATCHED, DRIVER_EN_ROUTE, DRIVER_ARRIVED, RIDE_STARTED, RIDE_COMPLETED, RIDE_PAID, RIDE_CANCELLED }
