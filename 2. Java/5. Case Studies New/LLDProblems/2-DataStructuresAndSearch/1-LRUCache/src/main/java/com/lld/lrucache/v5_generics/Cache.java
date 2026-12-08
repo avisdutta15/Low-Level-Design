@@ -1,0 +1,158 @@
+package com.lld.lrucache.v5_generics;
+
+import java.util.HashMap;
+import java.util.PriorityQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+
+// V5: Generic Cache<K, V> -- full feature set
+// DLL + HashMap + Pluggable Eviction + TTL + PQ purge + Background Sweep + ReentrantLock
+public class Cache<K, V> implements AutoCloseable {
+    private final int capacity;
+    private final HashMap<K, Node<K, V>> map;
+    private final DoublyLinkedList<K, V> list;
+    private final EvictionStrategy<K, V> strategy;
+    private final PriorityQueue<ExpiryEntry<K>> expiryPQ;
+    private final ReentrantLock lock;
+    private final ScheduledExecutorService sweeper;
+
+    public Cache(int capacity, EvictionStrategy<K, V> strategy, long sweepIntervalMs) {
+        this.capacity = capacity;
+        this.map = new HashMap<>();
+        this.list = new DoublyLinkedList<>();
+        this.strategy = strategy;
+        this.expiryPQ = new PriorityQueue<>((a, b) -> Long.compare(a.expiresAtMs, b.expiresAtMs));  // soonest-to-expire at head
+        this.lock = new ReentrantLock();            // single lock -- get() mutates state too
+        this.sweeper = Executors.newScheduledThreadPool(1);  // background TTL cleaner
+        sweeper.scheduleAtFixedRate(() -> sweep(), sweepIntervalMs, sweepIntervalMs, TimeUnit.MILLISECONDS);
+    }
+
+    public V get(K key) {
+        lock.lock();
+        try {
+            Node<K, V> node = map.get(key);
+            if (node == null) return null;          // cache miss
+
+            if (node.hasExpired()) {                // lazy TTL check
+                map.remove(key);
+                list.remove(node);
+                strategy.onRemove(key);
+                System.out.println("[TTL Purge] key=" + key + " expired (lazy get)");
+                return null;
+            }
+
+            node.touch();                           // refresh access metadata
+            list.moveToFront(node);                 // promote to MRU
+            strategy.onAccess(key);
+            return node.value;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public void put(K key, V value, long ttlMs) {
+        long expiresAt = (ttlMs <= 0) ? Long.MAX_VALUE : System.currentTimeMillis() + ttlMs;
+        lock.lock();
+        try {
+            Node<K, V> existing = map.get(key);
+            if (existing != null) {                 // update existing entry
+                existing.value = value;
+                existing.expiresAtMs = expiresAt;   // refresh TTL
+                existing.touch();
+                list.moveToFront(existing);
+                strategy.onAccess(key);
+                if (ttlMs > 0) expiryPQ.offer(new ExpiryEntry<>(key, expiresAt));  // ghost pattern
+                return;
+            }
+
+            if (map.size() >= capacity) {
+                purgeExpired();                     // clean dead weight via PQ
+                if (map.size() >= capacity) {       // still full > strategy eviction
+                    K victimKey = strategy.selectEviction(list, map);
+                    if (victimKey != null) {         // null = nothing to evict (generic uses null, not -1)
+                        Node<K, V> victim = map.remove(victimKey);
+                        if (victim != null) {
+                            list.remove(victim);
+                            strategy.onRemove(victimKey);
+                            System.out.println("[Evict:" + strategy.getClass().getSimpleName() + "] key=" + victimKey);
+                        }
+                    }
+                }
+            }
+
+            Node<K, V> newNode = new Node<>(key, value, expiresAt);
+            map.put(key, newNode);
+            list.addFirst(newNode);                 // MRU position
+            strategy.onInsert(key);
+            if (ttlMs > 0) expiryPQ.offer(new ExpiryEntry<>(key, expiresAt));  // track expiry
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public void put(K key, V value) {
+        put(key, value, 0);
+    }
+
+    public V remove(K key) {
+        lock.lock();
+        try {
+            Node<K, V> node = map.remove(key);
+            if (node == null) return null;          // key wasn't in cache
+            list.remove(node);                      // unlink from DLL
+            strategy.onRemove(key);                 // PQ entry becomes ghost
+            return node.value;
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    public int size() {
+        lock.lock();                                // needs lock -- concurrent mutations possible
+        try {
+            return map.size();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    // PQ-based purge -- handles 4 states: Ghost, Stale, Expired, Alive
+    private void purgeExpired() {
+        long now = System.currentTimeMillis();
+        while (!expiryPQ.isEmpty()) {
+            ExpiryEntry<K> top = expiryPQ.peek();
+            Node<K, V> node = map.get(top.key);
+
+            if (node == null) {
+                expiryPQ.poll();                                    // Ghost
+            } else if (node.expiresAtMs != top.expiresAtMs) {
+                expiryPQ.poll();                                    // Stale
+            } else if (top.expiresAtMs < now) {
+                expiryPQ.poll();
+                map.remove(top.key);
+                list.remove(node);
+                System.out.println("[TTL Purge] key=" + top.key + " expired (PQ purge)");
+            } else {
+                break;                                              // Alive
+            }
+        }
+    }
+
+    // Background sweep -- runs periodically under lock
+    // Ensures expired entries are cleaned even if nobody calls get() on them
+    private void sweep() {
+        lock.lock();
+        try {
+            purgeExpired();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public void close() {
+        sweeper.shutdownNow();                      // stop background thread
+    }
+}
