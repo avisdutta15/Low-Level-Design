@@ -37,8 +37,8 @@ The cycle for a standard 4-way intersection:
 Safety invariant:
   At any moment, at most ONE axis (NS or EW) can be GREEN or YELLOW.
   The other axis MUST be RED.
-  Enforced by pair-based transitions inside a synchronized block —
-  all 4 lights are updated atomically.
+  Enforced by the structure of the cycle loop -- all transitions happen
+  sequentially on a single thread, so no conflicting greens are possible.
 
 Observer: TrafficObserver.onSignalChanged() for monitoring.
   CentralMonitor is a concrete observer that logs every change.
@@ -53,7 +53,8 @@ Why NOT State Pattern?
 Thread model:
   Each Intersection runs its own cycle on its own daemon thread.
   Intersections are fully independent — no shared mutable state between them.
-  Light state changes are protected by a per-intersection lock.
+  V1 has NO lock -- only one thread (the cycle thread) modifies lights.
+  V2 adds emergencyOverride() from an external thread, requiring a lock.
 
 Interview approach:
   1. Clarify requirements
@@ -61,7 +62,7 @@ Interview approach:
   3. Model TrafficLight — simple holder, defaults to RED
   4. Extract SignalTimingConfig — configurable, computed RED duration
   5. Add Observer pattern — ITrafficObserver + CentralMonitor
-  6. Build Intersection — pair-based cycle loop, synchronized phase apply
+  6. Build Intersection — pair-based cycle loop, single-thread phase apply
   7. Add TrafficControlSystem — registry + bulk start/stop
 ```
 
@@ -81,7 +82,7 @@ Interview approach:
 2. Extensible — easy to add new features (emergency override, adaptive timing)
 3. Real-time — timing precise to the second
 4. Safety — conflicting signals must never be active simultaneously
-5. Thread-safe — per-intersection lock for atomic phase transitions
+5. Safety — conflicting signals must never be active simultaneously (single-thread guarantee)
 
 ---
 
@@ -95,7 +96,7 @@ TrafficControlSystem (registry — manages all intersections)
         |-- Map<Direction, TrafficLight> lights
         |-- SignalTimingConfig config
         |-- Thread cycleThread (daemon — runs the cycle loop)
-        |-- Object lock (per-intersection — atomic phase transitions)
+        |-- volatile boolean running (shutdown flag)
         |-- CopyOnWriteArrayList<TrafficObserver> observers
         |
         +-- TrafficLight (simple display — direction + current state)
@@ -134,7 +135,7 @@ Observer: TrafficObserver (interface) -> CentralMonitor (concrete: logs changes)
 | `CopyOnWriteArrayList<TrafficObserver> observers` | Registered observers |
 | `start()` | Launch the cycle thread |
 | `stop()` | Set running=false, interrupt, join |
-| `getCurrentStates()` | Snapshot of all 4 light states (lock-protected) |
+| `getCurrentStates()` | Snapshot of all 4 light states |
 
 ### TrafficLight
 
@@ -198,14 +199,16 @@ SignalState:  GREEN, YELLOW, RED
 State: N/S is GREEN, E/W is RED. northSouthActive = true.
 
 1. sleep(greenDurationMs)                              -- hold GREEN
-2. synchronized(lock):
-     N/S -> YELLOW                                     -- notify observers
+2. N/S -> YELLOW                                       -- notify observers
 3. sleep(yellowDurationMs)                             -- hold YELLOW
-4. synchronized(lock):
-     N/S -> RED                                        -- notify observers
-     E/W -> GREEN                                      -- notify observers
+4. N/S -> RED                                          -- notify observers
+   E/W -> GREEN                                        -- notify observers
 5. northSouthActive = !northSouthActive                -- swap active pair
 6. Back to step 1 (now E/W is active)
+
+No lock needed: only the cycle thread modifies lights.
+All transitions happen sequentially on this one thread.
+V2 adds synchronized blocks when emergencyOverride() introduces a second thread.
 ```
 
 ### Full Cycle Visual
@@ -263,7 +266,6 @@ Therefore: SignalState is an enum. Pair-based cycle drives transitions.
 
 | Component | Mechanism | Why |
 |---|---|---|
-| `Intersection.lock` | `synchronized` block | Atomic phase application — all 4 lights change together |
 | `Intersection.running` | `volatile boolean` | Shutdown flag visible across threads |
 | `TrafficControlSystem.intersections` | `ConcurrentHashMap` | Thread-safe registry |
 | `observers` | `CopyOnWriteArrayList` | Safe iteration during notification |
@@ -273,11 +275,13 @@ Therefore: SignalState is an enum. Pair-based cycle drives transitions.
 Why no lock in V1?
   In V1, only one thread (the cycle thread) ever modifies lights.
   No external thread calls setLightState, so there's no contention.
+  The safety invariant (at most one axis non-RED) is guaranteed by the
+  sequential structure of the cycle loop -- not by a lock.
   V2 adds emergencyOverride() from an external thread -- that's when
   a per-intersection lock becomes necessary.
 
   Per-light locks can't enforce "at most one axis non-RED."
-  One lock per intersection is simpler and correct.
+  One lock per intersection (V2) is simpler and correct.
 
 Why no cross-intersection locking?
   Intersections are independent. No shared mutable state.
@@ -289,7 +293,7 @@ trafficcontrolsystem/
 |-- entities/
 |   |-- TrafficLight.java                (direction + current state)
 |   |-- SignalTimingConfig.java          (configurable green/yellow, computed red)
-|   |-- Intersection.java               (4 lights + cycle thread + synchronized phase apply)
+|   |-- Intersection.java               (4 lights + cycle thread + single-thread phase apply)
 |   +-- TrafficControlSystem.java        (registry + bulk start/stop)
 |-- enums/
 |   |-- Direction.java                   (NORTH, SOUTH, EAST, WEST)
