@@ -1,18 +1,21 @@
 package com.lld.restaurantmanagementsystemv1.entities;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
+// Flat map of menu items. No sections in V1 (keeps it simple).
 public class Menu {
-    private List<MenuItem> menuItemList = new CopyOnWriteArrayList<>();
+    private final Map<String, MenuItem> items = new LinkedHashMap<>();
 
-    public void addMenuItem(MenuItem item){
-        menuItemList.add(item);
-    }
+    public void addItem(MenuItem item) { items.put(item.getId(), item); }
+    public MenuItem getItem(String itemId) { return items.get(itemId); }
+    public Map<String, MenuItem> getItems() { return Collections.unmodifiableMap(items); }
 
-    public List<MenuItem> getMenu(){
-        return this.menuItemList;
+    public void display() {
+        System.out.println("    --- Menu ---");
+        for (MenuItem item : items.values()) {
+            System.out.println("      " + item);
+        }
     }
 }

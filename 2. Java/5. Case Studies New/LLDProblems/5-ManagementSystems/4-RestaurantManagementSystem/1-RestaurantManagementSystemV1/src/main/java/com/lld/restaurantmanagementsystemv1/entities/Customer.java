@@ -1,26 +1,22 @@
 package com.lld.restaurantmanagementsystemv1.entities;
 
+import java.util.UUID;
+
 public class Customer {
-    private final String Id;
+    private final String id;
     private final String name;
-    private final String contact;
+    private final String phone;
 
-    public Customer(String id, String name, String contact) {
-        Id = id;
+    public Customer(String name, String phone) {
+        this.id = UUID.randomUUID().toString().substring(0, 8);
         this.name = name;
-        this.contact = contact;
+        this.phone = phone;
     }
 
-    public String getId() {
-        return Id;
-    }
+    public String getId() { return id; }
+    public String getName() { return name; }
+    public String getPhone() { return phone; }
 
-    public String getName() {
-        return name;
-    }
-
-    public String getContact() {
-        return contact;
-    }
-
+    @Override
+    public String toString() { return name; }
 }
